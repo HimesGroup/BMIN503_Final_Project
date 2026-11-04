@@ -1,0 +1,281 @@
+---
+title: "Child Opportunity Index and Adult Health Outcomes"
+subtitle: "BMIN503/EPID600 Final Project"
+author: "Jennifer Xu"
+format: html
+editor: visual
+number-sections: true
+embed-resources: true
+---
+
+------------------------------------------------------------------------
+
+## Overview {#sec-overview}
+
+Give a brief a description of your project and its goal(s), what data you are using to complete it, and what two faculty/staff in different fields you have spoken to about your project with a brief summary of what you learned from each person. Include a link to your final project GitHub repository.
+
+```{r}
+
+
+
+```
+
+## Introduction   {#sec-introduction}
+
+Describe the problem addressed, its significance, and some background to motivate the problem. This should extend what is in the @sec-overview.
+
+Explain why your problem is interdisciplinary, what fields can contribute to its understanding, and incorporate background related to what you learned from meeting with faculty/staff.
+
+neighborhood + place are significant. coi is emerging, including for adult health.
+
+## Methods {#sec-methods}
+
+Describe the data used and general methodological approach used to address the problem described in the @sec-introduction. Subsequently, incorporate full R code necessary to retrieve and clean data, and perform analysis. Be sure to include a description of code so that others (including your future self) can understand what you are doing and why.
+
+### Load in packages
+
+```{r}
+library(knitr)
+library(tidyr) 
+library(dplyr) 
+library(ggplot2) 
+library(readr) 
+library(tidyverse)
+library(tidymodels)
+library(vip)
+library(sf)
+library(tidycensus)
+library(ggspatial)
+library(leaflet)
+library(tigris)
+library(lwgeom)
+```
+
+### Load in the PLACES data
+
+```{r}
+place <- read_csv(file="~/Documents/upenn_mph/BMIN5030/BMIN5030_Final_Project/data/PLACES__Local_Data_for_Better_Health,_Census_Tract_Data,_2025_release_20261029.csv")
+
+# limit to asthma outcomes in 2023
+asthma <- place |> filter(Year==2023 & Measure=="Current asthma among adults")
+```
+
+### Investigate distribution of asthma and clean dataset
+
+```{r}
+ggplot(data=asthma, aes(x=Data_Value)) + geom_histogram() + labs(x = "Prevalence of Asthma", y = "Number of Census Tracts", title = "Prevalence of Asthma in Adults Across US Census Tracts")
+
+# Identify the 80th percentile for cut-off of "high burden"
+quantile(asthma$Data_Value)
+
+# Set high-burden as 11.3%
+asthma <- asthma |> mutate(burden = ifelse(Data_Value >= 11.3, "High", "Normal"))
+
+# turn burden into a factor
+asthma$burden <- factor(asthma$burden, levels=c("Normal", "High"))
+```
+
+### Load in the COI data
+
+```{r}
+# load in COI
+coi <- read_csv(file="~/Documents/upenn_mph/BMIN5030/BMIN5030_Final_Project/data/coi_data.csv")
+
+# read in COI subdomain data
+coi_subdomain <- read_csv(file="~/Documents/upenn_mph/BMIN5030/BMIN5030_Final_Project/data/coi_subdomain_data.csv")
+
+```
+
+### Limit the COI to the specific subdomains of interest
+
+```{r}
+
+# limit to variables of interest
+coi_subdomain_subset <- coi_subdomain |> select(-contains("_met"), -contains("_stt"))
+
+```
+
+### Merge the datasets
+
+```{r}
+length(unique(asthma$LocationName)) #78815 census tracts
+length(unique(coi_subdomain_subset$geoid20)) #83959 census tracts
+
+# keep 2023 data and asthma outcomes
+asthma_coi <- coi_subdomain_subset |> inner_join(asthma, by=c("year"="Year", "geoid20"="LocationName"))
+
+# add the overall COI 
+tempo <- coi[, c("geoid20", "year", "c5_COI_nat")] |> unique()
+asthma_coi <- asthma_coi |> left_join(tempo, by=c("geoid20", "year"))
+
+# factor the values
+asthma_coi$c5_COI_nat <- factor(asthma_coi$c5_COI_nat, levels=c("Very Low", "Low", "Moderate", "High", "Very High"))
+```
+
+### Investigate distribution of asthma burden across US census tracts
+
+```{r}
+# first get the US boundaries
+census_tracts <- tracts(cb = TRUE, year = 2023)
+
+ggplot(data=census_tracts) + geom_sf()
+
+# merge datasets
+asthma_coi <- census_tracts |> right_join(asthma_coi, by=c("GEOID" = "geoid20"))
+
+#Limit to the 48 contiguous states 
+asthma_coi_contig <- asthma_coi |>
+  filter(!STATEFP %in% c("02", "11", 
+                            "15", "60", 
+                            "66", "69", 
+                            "72", "78"))
+
+# plot asthma prevalence
+ggplot() + geom_sf(data=asthma_coi_contig, aes(fill=Data_Value), color=NA) + theme_void()
+
+```
+
+### Clean the dataset
+
+```{r}
+# List out the specific subdomains
+subdomains <- c("ED_EC", "ED_EL", "ED_ER", "ED_SP", "HE_EP", "HE_HR", "HE_SE", "HE_HE" , "SE_EI", "SE_EO", "SE_ER", "SE_HQ", "SE_SR", "SE_WL")
+subdomains_labels <- c("Early Childhood Education", "Elementary Education", "Educational Resources", "Secondary and Post-Secondary Education", "Pollution", "Health Resources", "Safety-Related Resources", "Healthy Environments", "Socio-Economic Inequity", "Employment", "Economic Resources", "Housing Resources", "Social Resources", "Wealth")
+
+# generate a list of column names
+cols <- paste0("c5_", subdomains, "_nat")
+
+# limit to where data is available
+asthma_coi_contig_clean <- asthma_coi_contig |> drop_na(all_of(cols))
+
+```
+
+### Investigate distribution of overall COI
+
+```{r}
+# plot asthma prevalence
+ggplot() + geom_sf(data=asthma_coi_contig_clean, aes(fill=c5_COI_nat), color=NA) + theme_void()
+
+```
+
+### Investigate distribution of COI Subdomain
+
+```{r}
+
+# temporarily set factor
+tempo <- asthma_coi_contig_clean |> mutate(tempo_c5_COI_nat = factor(c5_COI_nat, levels=c("Very Low", "Low", "Moderate", "High", "Very High")))
+
+# plot asthma prevalence
+ggplot() + geom_sf(data=tempo, aes(fill=tempo_c5_COI_nat), color=NA) + theme_void()
+
+```
+
+### Investigate the distribution of asthma burden across COI subdomains
+
+```{r}
+
+# for each subdomain, look at the distribution of asthma burden
+tempo <- asthma_coi_contig_clean |> st_drop_geometry() |> pivot_longer(cols=all_of(cols), names_to = "subdomain", values_to = "level")
+tempo <- tempo |> group_by(subdomain, level) |> summarise(mean=round(mean(Data_Value), digits=1))
+tempo <- tempo |> pivot_wider(names_from = subdomain, values_from = mean) 
+
+# factor the names
+tempo$level <- factor(tempo$level, levels=c("Very Low", "Low", "Moderate", "High", "Very High"))
+tempo <- tempo |> arrange(level)
+
+# rename the variables
+names(tempo)[-1] <- subdomains_labels
+names(tempo)[1] <- "Quintiles"
+
+# display table
+tempo
+```
+
+### Prepare the data for model
+
+```{r}
+asthma_coi_contig_clean |> st_drop_geometry() |> count(burden) |> mutate(prop = n / sum(n))
+
+# limit the data to variables of interest
+asthma_coi_contig_clean <- asthma_coi_contig_clean |> select(contains("z_"), burden, TotalPop18plus) |> st_drop_geometry()
+
+# split data: training and folds
+set.seed(5030)
+main_split <- initial_split(asthma_coi_contig_clean, prop = 0.75, strata = burden)
+main_train <- training(main_split)
+main_test <- testing(main_split)
+
+main_folds <- vfold_cv(main_train, v = 5, strata = burden)
+
+# generate a recipe
+main_recipe <- recipe(burden ~ ., data = main_train) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_normalize(all_numeric_predictors())
+```
+
+#### Run Logistic Regression
+
+```{r}
+# set the main formula for logistic regression
+lr_main <- logistic_reg() |>
+  set_engine("glm")
+
+# set the main workflow 
+lr_wf <- workflow() |>
+  add_recipe(main_recipe) |>
+  add_model(lr_main)
+
+lr_cv <- lr_wf |>
+  fit_resamples(main_folds, control = control_resamples(save_pred = TRUE))
+
+collect_metrics(lr_cv)
+
+```
+
+#### Run LASSO
+
+```{r}
+# set the main formula for LASSO 
+lasso_main <- logistic_reg(penalty = tune(), mixture = 1) |>
+  set_engine("glmnet")
+
+# Create the lasso workflow
+lasso_wf <- workflow() |>
+  add_recipe(main_recipe) |>
+  add_model(lasso_main)
+
+# this generates the lasso grid for us to test all the diff penalties
+lasso_grid <- tibble(penalty = 10^seq(-4, -0.5, length.out = 20))
+
+# Apply workflow to the Cross-folds using the lasso grid
+lasso_tune <- lasso_wf |>
+  tune_grid(main_folds, grid = lasso_grid, metrics = metric_set(roc_auc))
+
+# Plot AUC against the penalty with autoplot()
+autoplot(lasso_tune)
+
+# select the 1se penalty: highest penalaty w/in 1 AUC standard error 
+lasso_1se <- select_by_one_std_err(lasso_tune, desc(penalty), metric = "roc_auc")
+lasso_1se
+
+# finalize workflow
+lasso_final_wf <- finalize_workflow(lasso_wf, lasso_1se)
+
+# Run fit_resamples() with the finalized workflow, saving predictions
+# lasso_cv <- 
+lasso_cv <- lasso_final_wf |>
+  fit_resamples(main_folds, control = control_resamples(save_pred = TRUE))
+
+collect_metrics(lasso_cv)
+
+```
+
+## Results {#sec-results}
+
+Describe your results and include relevant tables, plots, and code/comments used to obtain them. You may refer to the @sec-methods as needed. End with a brief conclusion of your findings related to the question you set out to address. You can include references if you'd like, but this is not required.
+
+## Conclusion
+
+This the conclusion. The @sec-results can be invoked here.
+
+## Citations
