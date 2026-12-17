@@ -1,6 +1,6 @@
 # BMIN503/EPID600 Final Project
 
-This repository contains files for the final project for BMIN 5030. The files in this repository include: 
+This repository contains files for Jennifer Xu's final project for BMIN 5030 in Fall 2026. The files in this repository include: 
 
 1. README.md describes the repository and its contents.
 2. BMIN5030_Final_Project_XU is the final project's RMD file containing code and written report.
@@ -13,6 +13,4 @@ The RMD file relies on several large datasets as input. Before running the RMD, 
 
 DUE DATE FOR FINAL VERSION: 12/18/2026 11:59PM. 
 
-<!-- Links -->
-[forking]: https://guides.github.com/activities/forking/
 
